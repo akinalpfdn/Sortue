@@ -12,6 +12,9 @@ struct ContentView: View {
     }
 
     @State private var path = NavigationPath()
+    @Namespace private var playTransition
+    @Namespace private var levelTransition
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -43,6 +46,7 @@ struct ContentView: View {
             } else {
                 NavigationStack(path: $path) {
                     ModeSelectionView(
+                        playTransition: playTransition,
                         onStartGame: { mode in
                             path.append(mode)
                         },
@@ -54,14 +58,24 @@ struct ContentView: View {
                             GameView(mode: mode, onBack: { path.removeLast() })
                                 .navigationBarBackButtonHidden(true)
                         } else {
-                            LevelSelectionView(mode: mode) { level in
+                            let wheel = LevelSelectionView(mode: mode, transition: levelTransition) { level in
                                 path.append(LevelRoute(mode: mode, level: level))
+                            }
+                            if #available(iOS 18, *), !reduceMotion {
+                                wheel.navigationTransition(.zoom(sourceID: MosaicPlayButton.transitionID, in: playTransition))
+                            } else {
+                                wheel
                             }
                         }
                     }
                     .navigationDestination(for: LevelRoute.self) { route in
-                        GameView(mode: route.mode, level: route.level, onBack: { path.removeLast() })
+                        let game = GameView(mode: route.mode, level: route.level, onBack: { path.removeLast() })
                             .navigationBarBackButtonHidden(true)
+                        if #available(iOS 18, *), !reduceMotion {
+                            game.navigationTransition(.zoom(sourceID: route, in: levelTransition))
+                        } else {
+                            game
+                        }
                     }
                 }
                 .zIndex(1)
@@ -75,7 +89,7 @@ struct ContentView: View {
     }
 }
 
-private struct LevelRoute: Hashable {
+struct LevelRoute: Hashable {
     let mode: GameMode
     let level: Int
 }

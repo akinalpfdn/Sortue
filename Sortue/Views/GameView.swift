@@ -27,188 +27,33 @@ struct GameView: View {
             Color.white.ignoresSafeArea()
             AmbientBackground()
             
-            VStack(spacing: 20) {
-                // Header
-                HStack {
-                    Menu {
-                        Button(action: { withAnimation { showSettings = true } }) {
-                            Label("settings", systemImage: "gearshape")
-                        }
-                        
-                        if let onBack = onBack {
-                            Button(action: onBack) {
-                                Label("back_to_menu", systemImage: "arrow.backward")
+            GeometryReader { geometry in
+                let size = geometry.size
+                if size.width > size.height {
+                    let side = min(size.height, size.width * 0.58)
+                    HStack(spacing: 0) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 20) {
+                                levelHeader
+                                moveSummary
+                                gameActions
+                                records
+                                if vm.gameMode == .casual { gridSlider }
                             }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        
-                        Button(action: { withAnimation { showAbout = true } }) {
-                            Label("about", systemImage: "info.circle")
-                        }
-                    } label: {
-                        StatusIcon(status: vm.status)
+                        .scrollBounceBehavior(.basedOnSize)
+                        board.frame(width: side, height: side)
                     }
-                    
-                    VStack(alignment: .leading) {
-                        Text("Sortue").font(.app(.title2)).fontWeight(.bold)
-                        if vm.gameMode == .precision {
-                            let remaining = max(0, vm.moveLimit - vm.moves)
-                            Text(String.localizedStringWithFormat(NSLocalizedString("level_display_precision", comment: ""), vm.currentLevel, vm.gridDimension, vm.gridDimension, remaining))
-                                .font(.app(.caption)).foregroundColor(.gray).textCase(.uppercase)
-                        } else {
-                            Text(String.localizedStringWithFormat(NSLocalizedString("level_display", comment: ""), vm.currentLevel, vm.gridDimension, vm.gridDimension, vm.moves))
-                                .font(.app(.caption)).foregroundColor(.gray).textCase(.uppercase)
-                        }
+                } else {
+                    let side = min(size.width, size.height * 0.72)
+                    ViewThatFits(in: .vertical) {
+                        portraitBoard(side: side)
+                        ScrollView { portraitBoard(side: side) }
                     }
-                    Spacer()
-                    
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(.horizontal).padding(.top)
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(String(format: NSLocalizedString("min_moves", comment: ""), vm.minMoves))
-                            .font(.app(.subheadline))
-                            .fontWeight(.medium)
-                            .foregroundColor(.secondary)
-                        
-                        if vm.gameMode == .casual {
-                            if let bestTime = vm.bestTime {
-                                let mins = Int(bestTime) / 60
-                                let secs = Int(bestTime) % 60
-                                Text(String(format: NSLocalizedString("best_time", comment: ""), String(format: "%d:%02d", mins, secs)))
-                                    .font(.app(.caption))
-                                    .foregroundColor(.secondary.opacity(0.8))
-                            }
-                            
-                            if let bestMoves = vm.bestMoves {
-                                Text(String(format: NSLocalizedString("best_moves", comment: ""), bestMoves))
-                                    .font(.app(.caption))
-                                    .foregroundColor(.secondary.opacity(0.8))
-                            }
-                        }
-                    }
-                    
-                    Spacer()
-                    
-                    if vm.gameMode != .pure {
-                        CircleButton(icon: "eye.fill", action: showPreview)
-                            .disabled(vm.status != .playing || showSolutionPreview)
-                    }
-                    
-                    if vm.gameMode == .casual {
-                        CircleButton(icon: "lightbulb.fill", action: vm.useHint)
-                            .disabled(vm.status != .playing)
-                        CircleButton(icon: "shuffle", action: { vm.startNewGame() })
-                            .disabled(vm.status == .preview)
-                    }
-                }
-                .padding(.horizontal) 
-                
-                // Game Grid
-                ZStack(alignment: .topLeading) {
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: vm.gridSize.w),
-                        spacing: 4
-                    ) {
-                        ForEach(Array(vm.tiles.enumerated()), id: \.element.id) { index, tile in
-                            TileView(
-                                tile: tile,
-                                isSelected: vm.selectedTileId == tile.id,
-                                isWon: vm.status == .won || vm.status == .animating,
-                                index: index,
-                                gridWidth: vm.gridSize.w,
-                                status: vm.status, // Pass game status
-                                showCheck: vm.gameMode != .pure,
-                                namespace: animation
-                            )
-                            .opacity(draggedTile?.id == tile.id ? 0.0 : 1.0) // Hide original when dragging
-                            .overlay(
-                                // Highlight overlay for "Touch Down" visual feedback
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color.white.opacity(pressedTileId == tile.id ? 0.3 : 0))
-                            )
-                            .gesture(
-                                DragGesture(minimumDistance: 0, coordinateSpace: .named("GridSpace"))
-                                    .onChanged { value in
-                                        handleDragChanged(value, tile: tile)
-                                    }
-                                    .onEnded { value in
-                                        handleDragEnded(value, tile: tile)
-                                    }
-                            )
-                        }
-                    }
-                    .padding(16)
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.onAppear {
-                                gridRect = geo.frame(in: .named("GridSpace"))
-                            }
-                            .onChange(of: geo.frame(in: .named("GridSpace"))) { newFrame in
-                                gridRect = newFrame
-                            }
-                        }
-                    )
-                    .coordinateSpace(name: "GridSpace")
-                    
-                    // Draggable Tile Overlay
-                    if let draggedTile = draggedTile {
-                        let cellSize = calculateCellSize(containerWidth: gridRect.width)
-                        
-                        TileView(
-                            tile: draggedTile,
-                            isSelected: true, // Highlight dragged tile
-                            isWon: false,
-                            index: 0, // Index doesn't matter for visual
-                            gridWidth: vm.gridSize.w,
-                            status: vm.status,
-                            showCheck: vm.gameMode != .pure,
-                            namespace: animation,
-                            enableGeometryEffect: false
-                        )
-                        .frame(width: cellSize, height: cellSize)
-                        .position(dragLocation)
-                        .allowsHitTesting(false)
-                    }
-                }
-                // Board geometry and drop-target math assume left-to-right columns; keep it unmirrored in RTL languages.
-                .environment(\.layoutDirection, .leftToRight)
-                
-                Spacer()
-                
-                // Grid Size Slider
-                VStack(spacing: 10) {
-                    HStack {
-                        Text("grid_size")
-                            .font(.app(.subheadline))
-                            .fontWeight(.medium)
-                        Spacer()
-                        Text("\(vm.gridDimension)x\(vm.gridDimension)")
-                            .font(.app(.subheadline))
-                            .foregroundColor(.secondary)
-                    }
-                    
-                    Slider(
-                        value: Binding(
-                            get: { Double(vm.gridDimension) },
-                            set: { newValue in
-                                let newInt = Int(newValue)
-                                if newInt != vm.gridDimension {
-                                    vm.startNewGame(dimension: newInt, preserveColors: true)
-                                }
-                            }
-                        ),
-                        in: 4...12,
-                        step: 1
-                    )
-                    .accentColor(.primary)
-                }
-                .padding(16)
-                .background(.white.opacity(0))
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .padding(.horizontal)
-                .padding(.bottom)
-                .opacity(vm.gameMode == .casual ? 1 : 0) // Hide slider if NOT casual
-                .allowsHitTesting(vm.gameMode == .casual)
             }
             .blur(radius: (vm.status == .won || vm.status == .gameOver || showAbout || showSettings || showSolutionPreview) ? 5 : 0)
             
@@ -268,6 +113,230 @@ struct GameView: View {
         .onDisappear { vm.leaveBoard() }
     }
     
+    private func portraitBoard(side: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            levelHeader
+                .padding(.horizontal, 16)
+            Spacer(minLength: 16)
+
+            if vm.gameMode == .pure {
+                moveSummary.padding(.horizontal, 16)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        moveSummary.fixedSize()
+                        Spacer(minLength: 0)
+                        gameActions
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        moveSummary
+                        gameActions
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+
+            board.frame(width: side, height: side)
+            records.padding(.horizontal, 16)
+            Spacer(minLength: 12)
+            if vm.gameMode == .casual {
+                gridSlider.padding(.horizontal, 16)
+            }
+        }
+        .frame(width: side, alignment: .leading)
+        .padding(.vertical, 12)
+    }
+
+    private var levelHeader: some View {
+        HStack(spacing: 12) {
+            Menu {
+                Button(action: { withAnimation { showSettings = true } }) {
+                    Label("settings", systemImage: "gearshape")
+                }
+
+                if let onBack = onBack {
+                    Button(action: onBack) {
+                        Label("back_to_menu", systemImage: "arrow.backward")
+                    }
+                }
+
+                Button(action: { withAnimation { showAbout = true } }) {
+                    Label("about", systemImage: "info.circle")
+                }
+            } label: {
+                StatusIcon(status: vm.status)
+            }
+            .accessibilityLabel(Text("menu"))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: "\(vm.gameMode.name) · \(vm.gridDimension) × \(vm.gridDimension)")
+                    .font(.app(.subheadline))
+                    .foregroundStyle(.secondary)
+                Text(String.localizedStringWithFormat(NSLocalizedString("level_number", comment: ""), vm.currentLevel))
+                    .font(.app(.title).weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var moveSummary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if vm.status == .preview {
+                Text("target_gradient")
+                    .font(.app(.headline))
+            } else {
+                let precision = vm.gameMode == .precision
+                let count = precision ? max(0, vm.moveLimit - vm.moves) : vm.moves
+                let format = precision ? NSLocalizedString("game_moves_remaining", comment: "")
+                                       : NSLocalizedString("game_moves", comment: "")
+                Text(String.localizedStringWithFormat(format, count))
+                    .font(.app(.title3).weight(.semibold))
+                    .monospacedDigit()
+                Text(String(format: NSLocalizedString("min_moves", comment: ""), vm.minMoves))
+                    .font(.app(.footnote))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var gameActions: some View {
+        HStack(spacing: 8) {
+            if vm.gameMode != .pure {
+                CircleButton(icon: "eye.fill", action: showPreview)
+                    .disabled(vm.status != .playing || showSolutionPreview)
+            }
+
+            if vm.gameMode == .casual {
+                CircleButton(icon: "lightbulb.fill", action: vm.useHint)
+                    .disabled(vm.status != .playing)
+                CircleButton(icon: "shuffle", action: { vm.startNewGame() })
+                    .disabled(vm.status == .preview)
+            }
+        }
+    }
+
+    @ViewBuilder private var records: some View {
+        if vm.gameMode == .casual {
+            VStack(alignment: .leading, spacing: 3) {
+                if let bestTime = vm.bestTime {
+                    let mins = Int(bestTime) / 60
+                    let secs = Int(bestTime) % 60
+                    Text(String(format: NSLocalizedString("best_time", comment: ""), String(format: "%d:%02d", mins, secs)))
+                        .font(.app(.caption))
+                        .foregroundColor(.secondary.opacity(0.8))
+                }
+
+                if let bestMoves = vm.bestMoves {
+                    Text(String(format: NSLocalizedString("best_moves", comment: ""), bestMoves))
+                        .font(.app(.caption))
+                        .foregroundColor(.secondary.opacity(0.8))
+                }
+            }
+        }
+    }
+
+    private var gridSlider: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("grid_size")
+                    .font(.app(.subheadline))
+                    .fontWeight(.medium)
+                Spacer()
+                Text("\(vm.gridDimension)x\(vm.gridDimension)")
+                    .font(.app(.subheadline))
+                    .foregroundColor(.secondary)
+            }
+
+            Slider(
+                value: Binding(
+                    get: { Double(vm.gridDimension) },
+                    set: { newValue in
+                        let newInt = Int(newValue)
+                        if newInt != vm.gridDimension {
+                            vm.startNewGame(dimension: newInt, preserveColors: true)
+                        }
+                    }
+                ),
+                in: 4...12,
+                step: 1
+            )
+            .accentColor(.primary)
+        }
+    }
+
+    private var board: some View {
+        ZStack(alignment: .topLeading) {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: vm.gridSize.w),
+                spacing: 4
+            ) {
+                ForEach(Array(vm.tiles.enumerated()), id: \.element.id) { index, tile in
+                    TileView(
+                        tile: tile,
+                        isSelected: vm.selectedTileId == tile.id,
+                        isWon: vm.status == .won || vm.status == .animating,
+                        index: index,
+                        gridWidth: vm.gridSize.w,
+                        status: vm.status, // Pass game status
+                        showCheck: vm.gameMode != .pure,
+                        namespace: animation
+                    )
+                    .opacity(draggedTile?.id == tile.id ? 0.0 : 1.0) // Hide original when dragging
+                    .overlay(
+                        // Highlight overlay for "Touch Down" visual feedback
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.white.opacity(pressedTileId == tile.id ? 0.3 : 0))
+                    )
+                    .gesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("GridSpace"))
+                            .onChanged { value in
+                                handleDragChanged(value, tile: tile)
+                            }
+                            .onEnded { value in
+                                handleDragEnded(value, tile: tile)
+                            }
+                    )
+                }
+            }
+            .padding(16)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.onAppear {
+                        gridRect = geo.frame(in: .named("GridSpace"))
+                    }
+                    .onChange(of: geo.frame(in: .named("GridSpace"))) { newFrame in
+                        gridRect = newFrame
+                    }
+                }
+            )
+            .coordinateSpace(name: "GridSpace")
+
+            // Draggable Tile Overlay
+            if let draggedTile = draggedTile {
+                let cellSize = calculateCellSize(containerWidth: gridRect.width)
+
+                TileView(
+                    tile: draggedTile,
+                    isSelected: true, // Highlight dragged tile
+                    isWon: false,
+                    index: 0, // Index doesn't matter for visual
+                    gridWidth: vm.gridSize.w,
+                    status: vm.status,
+                    showCheck: vm.gameMode != .pure,
+                    namespace: animation,
+                    enableGeometryEffect: false
+                )
+                .frame(width: cellSize, height: cellSize)
+                .position(dragLocation)
+                .allowsHitTesting(false)
+            }
+        }
+        // Board geometry and drop-target math assume left-to-right columns; keep it unmirrored in RTL languages.
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
     // Logic to show preview for 2 seconds
     private func showPreview() {
         withAnimation { showSolutionPreview = true }

@@ -2,9 +2,9 @@ import SwiftUI
 
 struct WheelPicker<Data, Content>: View where Data: RandomAccessCollection, Data.Element: Equatable, Data.Index == Int, Content: View {
     let items: Data
-    let initialIndex: Int
     let visibleItemsCount: Int
     let itemHeight: CGFloat
+    let onScroll: (CGFloat) -> Void
     let onSelectionChanged: (Int) -> Void
     let itemContent: (Data.Element, Bool) -> Content
     
@@ -12,7 +12,6 @@ struct WheelPicker<Data, Content>: View where Data: RandomAccessCollection, Data
     private let multiplier = 1000
     
     @State private var centeredIndex: Int = 0
-    @State private var scrollOffset: CGFloat = 0
     
     // Haptics
     private let hapticGenerator = UISelectionFeedbackGenerator()
@@ -22,11 +21,12 @@ struct WheelPicker<Data, Content>: View where Data: RandomAccessCollection, Data
         initialIndex: Int = 0,
         visibleItemsCount: Int = 5,
         itemHeight: CGFloat = 60,
+        onScroll: @escaping (CGFloat) -> Void,
         onSelectionChanged: @escaping (Int) -> Void,
         @ViewBuilder itemContent: @escaping (Data.Element, Bool) -> Content
     ) {
         self.items = items
-        self.initialIndex = initialIndex
+        self.onScroll = onScroll
         self.visibleItemsCount = visibleItemsCount
         self.itemHeight = itemHeight
         self.onSelectionChanged = onSelectionChanged
@@ -75,36 +75,19 @@ struct WheelPicker<Data, Content>: View where Data: RandomAccessCollection, Data
                                     axis: (x: 1, y: 0, z: 0),
                                     perspective: 0.5
                                 )
-                                // Detect centering for logic
-                                .onChange(of: itemGeo.frame(in: .named("ScrollContainer")).minY) { _ in
-                                    // This runs frequently during scroll. 
-                                    // We check if this item is the "closest" one now.
-                                    // Optimization: Only check if within reasonable range.
-                                    if distanceFromCenter < (itemHeight / 2) {
-                                        // We avoid updating state during view update if possible, 
-                                        // but onChange is safe.
-                                        // However, `centeredIndex` drives scrollPosition too.
-                                        // If we update `centeredIndex` here, it might fight with scrollPosition?
-                                        // Actually `scrollPosition` modifier UPDATES the binding when scrolling stops (or during?).
-                                        // We are using `scrollPosition` to READ the scroll position into centeredIndex.
-                                        // But `scrollPosition` typically tracks the identity of the top/center item.
-                                        // We don't need this manual GeometryReader logic if .scrollPosition works correctly!
-                                        // But `scrollPosition` updates ONLY when scroll stops? No, it updates as you scroll if it's view aligned?
-                                        // Let's rely on scrollPosition modifier and REMOVE manual calculation if possible.
-                                        // BUT, we need `centeredIndex` for the visual transforms in real-time?
-                                        // No, visual transforms use `distanceFromCenter` which is computed from GeometryReader.
-                                        // So we only need `centeredIndex` for the logic `globalIndex == centeredIndex` and `onSelectionChanged`.
-                                        
-                                        // Let's let the `scrollPosition` modifier handle updating `centeredIndex`.
-                                    }
-                                }
+
                         }
                         .frame(height: itemHeight)
                     }
                 }
-                .scrollTargetLayout() // Metadata for scrollPosition
-                // Padding to center the content initially if needed, 
-                // but ScrollTargetBehavior solves snapping.
+                .scrollTargetLayout()
+                .onGeometryChange(for: CGFloat.self) { stack in
+                    let top = stack.frame(in: .named("ScrollContainer")).minY
+                    let position = (centerY - top) / itemHeight - 0.5
+                    return min(max(0, position), CGFloat(items.count * multiplier - 1))
+                } action: { position in
+                    onScroll(position.truncatingRemainder(dividingBy: CGFloat(items.count)))
+                }
             }
             .coordinateSpace(name: "ScrollContainer")
             .scrollTargetBehavior(.viewAligned) // iOS 17 Snap

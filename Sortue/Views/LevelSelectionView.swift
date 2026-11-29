@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LevelSelectionView: View {
     let mode: GameMode
+    let transition: Namespace.ID
     let onPlay: (Int) -> Void
 
     @AppStorage private var completed: Int
@@ -11,8 +12,9 @@ struct LevelSelectionView: View {
     private let levelSpacing: CGFloat = 50
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(mode: GameMode, onPlay: @escaping (Int) -> Void) {
+    init(mode: GameMode, transition: Namespace.ID, onPlay: @escaping (Int) -> Void) {
         self.mode = mode
+        self.transition = transition
         self.onPlay = onPlay
         let key = mode.progressKey(dimension: 4)
         _completed = AppStorage(wrappedValue: 0, key)
@@ -24,7 +26,7 @@ struct LevelSelectionView: View {
             let side = min(340, geometry.size.width * 0.75, geometry.size.height * 0.49)
             let position = max(1, Double(selectedLevel) + dragDistance / levelSpacing)
             LevelWheel(mode: mode, current: completed + 1, position: position, side: side,
-                       reduceMotion: reduceMotion) { level in
+                       transition: transition, reduceMotion: reduceMotion) { level in
                 if level != selectedLevel {
                     settle(on: level)
                 } else if level <= completed + 1 {
@@ -57,7 +59,9 @@ struct LevelSelectionView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(mode.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { selectedLevel = completed + 1 }
+        .onChange(of: completed) { _, wins in
+            selectedLevel = wins + 1
+        }
     }
 
     private func settle(on level: Int) {
@@ -73,6 +77,7 @@ private struct LevelWheel: View, Animatable {
     let current: Int
     var position: Double
     let side: CGFloat
+    let transition: Namespace.ID
     let reduceMotion: Bool
     let onSelect: (Int) -> Void
 
@@ -91,7 +96,7 @@ private struct LevelWheel: View, Animatable {
                 let depth = cos(angle)
                 let scale = 0.58 + 0.42 * depth
                 Button { onSelect(level) } label: {
-                    LevelCard(mode: mode, level: level, current: current, side: side)
+                    LevelCard(mode: mode, level: level, current: current, side: side, transition: transition)
                 }
                 .buttonStyle(.plain)
                 .disabled(level == center && level > current)
@@ -114,6 +119,7 @@ private struct LevelCard: View {
     let level: Int
     let current: Int
     let side: CGFloat
+    let transition: Namespace.ID
 
     private var dimension: Int { GameMode.ladderDimension(at: level) }
     private var symbol: String {
@@ -128,8 +134,7 @@ private struct LevelCard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            mosaic
-                .frame(width: side, height: side)
+            transitionSource
                 .overlay(alignment: .bottomTrailing) {
                     statusIcon.padding(12)
                 }
@@ -151,6 +156,15 @@ private struct LevelCard: View {
         .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(0.07)) }
         .accessibilityElement(children: .combine)
         .accessibilityValue(Text(stateLabel))
+    }
+
+    @ViewBuilder private var transitionSource: some View {
+        let preview = mosaic.frame(width: side, height: side)
+        if #available(iOS 18, *) {
+            preview.matchedTransitionSource(id: LevelRoute(mode: mode, level: level), in: transition)
+        } else {
+            preview
+        }
     }
 
     @ViewBuilder private var statusIcon: some View {
