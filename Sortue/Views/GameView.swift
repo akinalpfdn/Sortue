@@ -1,10 +1,15 @@
 import SwiftUI
 
 struct GameView: View {
-    var mode: GameMode = .casual
     var onBack: (() -> Void)?
     
-    @StateObject private var vm = GameViewModel()
+    @StateObject private var vm: GameViewModel
+
+    init(mode: GameMode = .casual, level: Int? = nil, onBack: (() -> Void)? = nil) {
+        self.onBack = onBack
+        _vm = StateObject(wrappedValue: GameViewModel(mode: mode, level: level))
+    }
+
     @Namespace private var animation
     @State private var showAbout = false
     @State private var showSettings = false
@@ -218,7 +223,7 @@ struct GameView: View {
             if vm.status == .won {
                 WinOverlay(
                     onReplay: { vm.startNewGame(preserveColors: true) },
-                    onNext: { vm.startNewGame() }
+                    onNext: vm.nextLevel
                 )
             }
             
@@ -260,20 +265,7 @@ struct GameView: View {
             }
             .environment(\.layoutDirection, .leftToRight)
         }
-        .onAppear {
-            if vm.gameMode != mode {
-                vm.gameMode = mode
-                // If the stored save doesn't match this mode (or we switched), we might reload or restart
-                // Since vm init loads based on casual default, we need to explicitly reload for the new mode OR start new
-                
-                // Try loading for this mode
-                if !vm.loadGameState(for: mode) {
-                    // If no save exists for this mode, start a FRESH game
-                    // This ensures we get new colors and state for the new mode
-                    vm.startNewGame()
-                }
-            }
-        }
+        .onDisappear { vm.leaveBoard() }
     }
     
     // Logic to show preview for 2 seconds

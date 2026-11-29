@@ -66,6 +66,26 @@ enum GameMode: String, CaseIterable, Codable {
     case precision
     case pure
     
+    func progressKey(dimension: Int) -> String {
+        switch self {
+        case .casual: return "level_count_\(dimension)"
+        case .precision: return "level_count_LADDER"
+        case .pure: return "level_count_CHALLENGE"
+        }
+    }
+
+    func levelSeed(_ level: Int) -> UInt64? {
+        switch self {
+        case .casual: return nil
+        case .precision: return UInt64(level)
+        case .pure: return UInt64(level) ^ 0x5555_5555_5555_5555
+        }
+    }
+
+    static func ladderDimension(at level: Int) -> Int {
+        level <= 15 ? 4 : min(12, 5 + (level - 16) / 7)
+    }
+
     var name: String {
         switch self {
         case .casual: return NSLocalizedString("mode_casual", comment: "")

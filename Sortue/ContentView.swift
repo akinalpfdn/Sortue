@@ -50,19 +50,18 @@ struct ContentView: View {
                         onAboutClick: { withAnimation { showAbout = true } }
                     )
                     .navigationDestination(for: GameMode.self) { mode in
-                        GameView(
-                            mode: mode,
-                            onBack: {
-                                path.removeLast()
+                        if mode == .casual {
+                            GameView(mode: mode, onBack: { path.removeLast() })
+                                .navigationBarBackButtonHidden(true)
+                        } else {
+                            LevelSelectionView(mode: mode) { level in
+                                path.append(LevelRoute(mode: mode, level: level))
                             }
-                        )
-                        .navigationBarBackButtonHidden(true) // We will use custom button OR swipe
-                        // If user wants NATIVE back navigation, usually that implies the back button in standard places OR just the swipe.
-                        // If we hide the back button, the swipe gesture normally still works IF we enable it via UIGestureRecognizerDelegate trick or if we don't hide it.
-                        // But user has a custom top bar in GameView.
-                        // So we usually hide the system bar.
-                        // When system bar is hidden, native swipe gesture is disabled by default in SwiftUI unless re-enabled.
-                        // I will add the logic to re-enable swipe back gesture.
+                        }
+                    }
+                    .navigationDestination(for: LevelRoute.self) { route in
+                        GameView(mode: route.mode, level: route.level, onBack: { path.removeLast() })
+                            .navigationBarBackButtonHidden(true)
                     }
                 }
                 .zIndex(1)
@@ -74,4 +73,9 @@ struct ContentView: View {
             }
         }
     }
+}
+
+private struct LevelRoute: Hashable {
+    let mode: GameMode
+    let level: Int
 }

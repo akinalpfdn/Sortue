@@ -25,34 +25,37 @@ class GameViewModel: ObservableObject {
     
     var gridSize: (w: Int, h: Int) { (gridDimension, gridDimension) }
     
-    init() {
-        loadGameState()
-        if tiles.isEmpty {
+    private var latestLevel: Int {
+        UserDefaults.standard.integer(forKey: gameMode.progressKey(dimension: gridDimension)) + 1
+    }
+
+    init(mode: GameMode = .casual, level: Int? = nil) {
+        gameMode = mode
+        openLevel(level)
+    }
+
+    private func openLevel(_ level: Int?) {
+        let target = min(max(1, level ?? latestLevel), latestLevel)
+        if target == latestLevel && loadGameState(expectedLevel: gameMode == .casual ? nil : target) {
+            return
+        }
+        startNewGame(level: target)
+    }
+
+    func nextLevel() {
+        if gameMode == .casual {
             startNewGame()
+        } else {
+            openLevel(currentLevel + 1)
         }
     }
-    
-    func startNewGame(dimension: Int? = nil, preserveColors: Bool = false) {
-        if let d = dimension { self.gridDimension = d }
 
-        // Update level for the current dimension or mode
-        let levelKey: String
-        switch gameMode {
-        case .casual:
-            levelKey = "level_count_\(gridDimension)"
-            loadBestStats() // Refresh stats for new dimension
-        case .precision:
-            levelKey = "level_count_LADDER"
-        case .pure:
-            levelKey = "level_count_CHALLENGE"
-        }
-        self.currentLevel = UserDefaults.standard.integer(forKey: levelKey) + 1
+    func startNewGame(dimension: Int? = nil, preserveColors: Bool = false, level: Int? = nil) {
+        if let dimension { gridDimension = dimension }
+        currentLevel = gameMode == .casual ? latestLevel : (level ?? currentLevel)
+        if gameMode == .casual { loadBestStats() }
+        if gameMode == .casual || currentLevel == latestLevel { clearGameState() }
 
-        // Clear saved game state when starting a new game (unless we want to persist mode?)
-        // Ideally we should save the mode too.
-        
-        clearGameState()
-        
         shuffleTask?.cancel()
         winTask?.cancel()
         stopTimer()
@@ -64,22 +67,10 @@ class GameViewModel: ObservableObject {
         moveLimit = 0
         selectedTileId = nil
 
-        // Dynamic Grid Sizing for Precision/Pure
-        if gameMode == .precision || gameMode == .pure {
-            let targetDim: Int
-            if currentLevel <= 15 {
-                targetDim = 4
-            } else {
-                // Starts at 5 for lvl 16. Increases every 7 levels.
-                targetDim = min(12, 5 + (currentLevel - 16) / 7)
-            }
-            
-            if gridDimension != targetDim {
-                gridDimension = targetDim
-                self.gridDimension = targetDim // Update published prop
-            }
+        if gameMode != .casual {
+            gridDimension = GameMode.ladderDimension(at: currentLevel)
         }
-        
+
         // Refresh dimensions
         let (w, h) = (gridDimension, gridDimension)
         
@@ -89,17 +80,7 @@ class GameViewModel: ObservableObject {
         if preserveColors, let current = currentCorners {
             corners = current
         } else {
-            // Use Curated Strategy
-            let seed: UInt64?
-            if gameMode == .casual {
-                seed = nil
-            } else {
-                // Unique seed per mode
-                // Pure mode gets a bitflip mask to be different from Precision
-                let modeMask: UInt64 = (gameMode == .pure) ? 0x5555_5555_5555_5555 : 0
-                seed = UInt64(currentLevel) ^ modeMask
-            }
-            corners = generateHarmoniousCorners(seed: seed)
+            corners = Self.generateHarmoniousCorners(seed: gameMode.levelSeed(currentLevel))
             currentCorners = corners
         }
         
@@ -132,16 +113,7 @@ class GameViewModel: ObservableObject {
         
         self.tiles = newTiles
         
-        // 3. Schedule Shuffle
-        // 3. Schedule Shuffle
-        let shuffleSeed: UInt64?
-        if gameMode == .casual {
-            shuffleSeed = nil
-        } else {
-            let modeMask: UInt64 = (gameMode == .pure) ? 0x5555_5555_5555_5555 : 0
-            shuffleSeed = UInt64(currentLevel) ^ modeMask
-        }
-        
+        let shuffleSeed = gameMode.levelSeed(currentLevel)
         shuffleTask = Task {
             try? await Task.sleep(nanoseconds: 2_500_000_000) // 2.5s
             if !Task.isCancelled {
@@ -237,7 +209,7 @@ class GameViewModel: ObservableObject {
     }
     
     // Generates aesthetically pleasing palettes using Curated Harmony Profiles
-    private func generateHarmoniousCorners(seed: UInt64? = nil) -> (tl: RGBData, tr: RGBData, bl: RGBData, br: RGBData) {
+    static func generateHarmoniousCorners(seed: UInt64? = nil) -> (tl: RGBData, tr: RGBData, bl: RGBData, br: RGBData) {
         
         // Setup RNG
         var rng: RandomNumberGenerator
@@ -485,11 +457,8 @@ class GameViewModel: ObservableObject {
             let successFeedback = UINotificationFeedbackGenerator()
             successFeedback.notificationOccurred(.success)
             
-            let key: String
-            switch gameMode {
-            case .casual:
-                key = "level_count_\(gridDimension)" // Casual levels are per grid size
-                
+            let key = gameMode.progressKey(dimension: gridDimension)
+            if gameMode == .casual {
                 // Track Best Stats for Casual
                 let timeKey = "casual_best_time_\(gridDimension)"
                 let movesKey = "casual_best_moves_\(gridDimension)"
@@ -510,17 +479,16 @@ class GameViewModel: ObservableObject {
                 // Refresh Published Properties
                 loadBestStats()
                 
-            case .precision:
-                key = "level_count_LADDER"
-            case .pure:
-                key = "level_count_CHALLENGE"
             }
-            
-            let currentWins = UserDefaults.standard.integer(forKey: key)
-            UserDefaults.standard.set(currentWins + 1, forKey: key)
-            
+
+            if gameMode == .casual || currentLevel == latestLevel {
+                UserDefaults.standard.set(latestLevel, forKey: key)
+                clearGameState()
+            }
+
             winTask = Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     withAnimation { self.status = .won }
                 }
@@ -565,7 +533,16 @@ class GameViewModel: ObservableObject {
 
     // MARK: - Game State Persistence
 
+    func leaveBoard() {
+        shuffleTask?.cancel()
+        winTask?.cancel()
+        stopTimer()
+        if status == .playing { saveGameState() }
+    }
+
     private func saveGameState() {
+        guard gameMode == .casual || currentLevel == latestLevel else { return }
+
         let cornersData: CornersData? = currentCorners.map { corners in
             CornersData(tl: corners.tl, tr: corners.tr, bl: corners.bl, br: corners.br)
         }
@@ -592,20 +569,10 @@ class GameViewModel: ObservableObject {
         }
     }
 
-    private func loadGameState() {
-        // Try to load specific mode state if known, but init() doesn't know mode yet.
-        // We might need to load generic or default.
-        // Actually, init() calls loadGameState(). At that point mode is .casual (default).
-        // So it loads casual state.
-        // If we switch mode later, we should reload.
-        
-        loadGameState(for: gameMode)
-    }
-    
-    @discardableResult
-    func loadGameState(for mode: GameMode) -> Bool {
+    private func loadGameState(expectedLevel: Int?) -> Bool {
+        let mode = gameMode
         let key = "savedGameState_\(mode.rawValue)"
-        
+
         // Migration: If no specific save, try legacy "savedGameState" ONLY for casual
         var data = UserDefaults.standard.data(forKey: key)
         if data == nil && mode == .casual {
@@ -616,6 +583,7 @@ class GameViewModel: ObservableObject {
 
         do {
             let gameState = try JSONDecoder().decode(GameState.self, from: data)
+            if let expectedLevel, expectedLevel != gameState.currentLevel { return false }
             self.tiles = gameState.tiles
             self.gridDimension = gameState.gridDimension
             self.moves = gameState.moves
